@@ -1,0 +1,78 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "route_id": "ROBINSON-PALA-PALA-TAWID-TRECE-INDANG-TEJERO",
+        "direction": "outbound",
+        "bound": "southbound",
+        "origin": "Robinson Pala-Pala (Tawid)",
+        "destination": "Trece / Indang / Tejero",
+        "placard": "Trece / Indang / Tejero",
+        "one_way": true
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            120.952773,
+            14.301031
+          ],
+          [
+            120.952434,
+            14.300651
+          ],
+          [
+            120.951667,
+            14.300014
+          ],
+          [
+            120.950661,
+            14.299456
+          ],
+          [
+            120.950105,
+            14.299159
+          ],
+          [
+            120.948482,
+            14.298282
+          ],
+          [
+            120.941649,
+            14.294519
+          ],
+          [
+            120.940906,
+            14.294265
+          ],
+          [
+            120.939051,
+            14.293892
+          ],
+          [
+            120.937156,
+            14.293628
+          ],
+          [
+            120.932183,
+            14.292042
+          ],
+          [
+            120.931446,
+            14.291882
+          ],
+          [
+            120.930634,
+            14.291804
+          ],
+          [
+            120.929099,
+            14.291695
+          ]
+        ]
+      }
+    }
+  ]
+}

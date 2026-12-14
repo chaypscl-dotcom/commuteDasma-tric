@@ -1,0 +1,143 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "route_id": "DBB-F-BAUTISTA-DBB-G-KADIWA-ARENA",
+        "direction": "outbound",
+        "bound": "northbound",
+        "origin": "DBB-F (via Bautista)",
+        "destination": "DBB-G (via Kadiwa/Arena)",
+        "via": [
+          "Bautista",
+          "Kadiwa",
+          "Arena"
+        ],
+        "placard": "DBB-G (via Kadiwa/Arena)"
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            120.972319,
+            14.312687
+          ],
+          [
+            120.970846,
+            14.31258
+          ],
+          [
+            120.970036,
+            14.310546
+          ],
+          [
+            120.968527,
+            14.309423
+          ],
+          [
+            120.967255,
+            14.311056
+          ],
+          [
+            120.964099,
+            14.318555
+          ],
+          [
+            120.963571,
+            14.323188
+          ],
+          [
+            120.963423,
+            14.323486
+          ],
+          [
+            120.948624,
+            14.340409
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "route_id": "DBB-F-BAUTISTA-DBB-G-KADIWA-ARENA",
+        "direction": "inbound",
+        "bound": "southbound",
+        "origin": "DBB-G (via Kadiwa/Arena)",
+        "destination": "DBB-F (via Bautista)",
+        "via": [
+          "Arena",
+          "Kadiwa",
+          "Bautista"
+        ],
+        "placard": "DBB-F (via Bautista)"
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            120.948631,
+            14.340423
+          ],
+          [
+            120.950084,
+            14.341023
+          ],
+          [
+            120.950213,
+            14.340955
+          ],
+          [
+            120.952711,
+            14.33736
+          ],
+          [
+            120.952631,
+            14.337125
+          ],
+          [
+            120.951926,
+            14.336525
+          ],
+          [
+            120.963397,
+            14.323396
+          ],
+          [
+            120.963495,
+            14.323118
+          ],
+          [
+            120.963991,
+            14.318608
+          ],
+          [
+            120.967174,
+            14.310963
+          ],
+          [
+            120.968467,
+            14.309372
+          ],
+          [
+            120.970059,
+            14.310538
+          ],
+          [
+            120.970617,
+            14.311917
+          ],
+          [
+            120.972416,
+            14.312049
+          ],
+          [
+            120.972348,
+            14.312651
+          ]
+        ]
+      }
+    }
+  ]
+}

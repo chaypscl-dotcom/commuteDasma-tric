@@ -1,0 +1,164 @@
+{
+  "stops": [
+    {
+      "id": "pala_pala_sm",
+      "name": "SM City Dasmariñas",
+      "lat": 14.3017,
+      "lng": 120.9575,
+      "description": "Major Transport Hub"
+    },
+    {
+      "id": "robinsons_dasma",
+      "name": "Robinsons Dasmariñas",
+      "lat": 14.3031,
+      "lng": 120.9568,
+      "description": "Near SM Pala-Pala"
+    },
+    {
+      "id": "kadiwa_market",
+      "name": "Kadiwa Market",
+      "lat": 14.3216,
+      "lng": 120.9412,
+      "description": "Common transfer point for tricycles"
+    },
+    {
+      "id": "dlsud_gate1",
+      "name": "DLSU-D Gate 1",
+      "lat": 14.3267,
+      "lng": 120.9365,
+      "description": "University Main Entrance"
+    },
+    {
+      "id": "dlsud_gate3",
+      "name": "DLSU-D Gate 3",
+      "lat": 14.3321,
+      "lng": 120.9423,
+      "description": "University Back Entrance"
+    },
+    {
+      "id": "unitop_dasma",
+      "name": "Unitop Dasmariñas",
+      "lat": 14.3289,
+      "lng": 120.9350,
+      "description": "Bayan Area"
+    },
+    {
+      "id": "NODE_NAZARENO",
+      "name": "DBB-F Nazareno Terminal",
+      "lat": 14.309187,
+      "lng": 120.9699975,
+      "description": "Terminal Node"
+    },
+    {
+      "id": "NODE_KADIWA_MARKET",
+      "name": "Kadiwa Market Junction",
+      "lat": 14.3272101,
+      "lng": 120.9506856,
+      "description": "Transfer Hub"
+    },
+    {
+      "id": "NODE_BAYAN_DASMARINAS",
+      "name": "Dasmariñas Bayan Plaza",
+      "lat": 14.328441,
+      "lng": 120.9329582,
+      "description": "Transfer Hub"
+    },
+    {
+      "id": "parokya_nazareno",
+      "name": "Parokya ng Hesus Nazareno",
+      "lat": 14.3092,
+      "lng": 120.9700,
+      "description": "DBB-F Church"
+    },
+    {
+      "id": "hotel_de_dasma",
+      "name": "Hotel de Dasmariñas",
+      "lat": 14.3265,
+      "lng": 120.9355,
+      "description": "Near Bayan"
+    }
+  ],
+  "routes": [
+    {
+      "id": "aguinaldo_hwy_jeep",
+      "mode": "jeepney",
+      "name": "Pala-pala to Imus/Bacoor",
+      "stops": ["pala_pala_sm", "robinsons_dasma", "kadiwa_market", "unitop_dasma"],
+      "fare_type": "standard_jeepney"
+    },
+    {
+      "id": "kadiwa_to_dlsud_trike",
+      "mode": "tricycle",
+      "name": "Kadiwa - DLSU-D Terminal",
+      "stops": ["kadiwa_market", "dlsud_gate1", "dlsud_gate3"],
+      "fare_type": "standard_tricycle"
+    },
+    {
+      "id": "JEEP_DBB_F_NAZARENO_BAYAN",
+      "mode": "jeepney",
+      "name": "DBB-F Nazareno to Bayan / Kadiwa",
+      "stops": ["NODE_NAZARENO", "NODE_KADIWA_MARKET", "NODE_BAYAN_DASMARINAS", "parokya_nazareno", "hotel_de_dasma"],
+      "path": [
+        [120.9699975, 14.309187],
+        [120.9691995, 14.3085861],
+        [120.9673464, 14.3108045],
+        [120.9656274, 14.3148209],
+        [120.9640772, 14.3186753],
+        [120.9635656, 14.3230876],
+        [120.9616618, 14.3255264],
+        [120.9584761, 14.3290363],
+        [120.9559128, 14.328038],
+        [120.9506856, 14.3272101],
+        [120.9471924, 14.3268936],
+        [120.9402814, 14.3268449],
+        [120.9388672, 14.331804],
+        [120.9388501, 14.3318503],
+        [120.9385584, 14.3317536],
+        [120.9382283, 14.331471],
+        [120.9378547, 14.3307867],
+        [120.9373128, 14.3304876],
+        [120.9356518, 14.3298818],
+        [120.9335657, 14.328904],
+        [120.9329582, 14.328441],
+        [120.9336394, 14.3278883],
+        [120.9345115, 14.3270984],
+        [120.9347755, 14.3267473],
+        [120.9356055, 14.3256416],
+        [120.9360953, 14.3249151],
+        [120.9370043, 14.3254267],
+        [120.9379445, 14.3259502],
+        [120.9386768, 14.3263753],
+        [120.9392441, 14.3265788],
+        [120.9397729, 14.3265929],
+        [120.9400836, 14.3266837],
+        [120.9474542, 14.3267294],
+        [120.9507855, 14.327117],
+        [120.9533293, 14.3275171],
+        [120.9560378, 14.3279909],
+        [120.958474, 14.3289459],
+        [120.9607419, 14.3265983],
+        [120.9634281, 14.3231434],
+        [120.9640023, 14.3186913],
+        [120.9673355, 14.3108453],
+        [120.9692144, 14.3086],
+        [120.9699141, 14.3075187],
+        [120.9707327, 14.3082009],
+        [120.9704015, 14.3086625],
+        [120.9699988, 14.3091883],
+        [120.969997, 14.3091908]
+      ]
+    }
+  ],
+  "fare_rules": {
+    "jeepney": {
+      "base_fare": 13.0,
+      "base_distance": 4.0,
+      "per_km": 1.8
+    },
+    "tricycle": {
+      "base_fare": 20.0,
+      "base_distance": 1.0,
+      "per_km": 5.0
+    }
+  }
+}

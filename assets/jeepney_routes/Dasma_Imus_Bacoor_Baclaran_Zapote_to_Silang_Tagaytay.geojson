@@ -1,0 +1,147 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "route_id": "DASMA-IMUS-BACOOR-BACLARAN-ZAPOTE-SILANG-TAGAYTAY",
+        "direction": "outbound",
+        "bound": "southbound",
+        "origin": "Baclaran / Zapote / Bacoor / Imus / Dasma",
+        "destination": "Silang / Tagaytay",
+        "via": [
+          "Aguinaldo Highway"
+        ],
+        "placard": "Silang / Tagaytay"
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            120.938129,
+            14.362244
+          ],
+          [
+            120.936998,
+            14.338171
+          ],
+          [
+            120.942735,
+            14.318163
+          ],
+          [
+            120.952348,
+            14.307481
+          ],
+          [
+            120.953892,
+            14.304155
+          ],
+          [
+            120.954145,
+            14.300416
+          ],
+          [
+            120.957618,
+            14.294471
+          ],
+          [
+            120.959113,
+            14.290089
+          ],
+          [
+            120.959585,
+            14.284722
+          ],
+          [
+            120.96461,
+            14.277144
+          ],
+          [
+            120.966021,
+            14.272316
+          ],
+          [
+            120.967579,
+            14.26928
+          ],
+          [
+            120.969461,
+            14.261405
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "route_id": "DASMA-IMUS-BACOOR-BACLARAN-ZAPOTE-SILANG-TAGAYTAY",
+        "direction": "inbound",
+        "bound": "northbound",
+        "origin": "Silang / Tagaytay",
+        "destination": "Dasma / Imus / Bacoor / Zapote / Baclaran",
+        "via": [
+          "Aguinaldo Highway"
+        ],
+        "placard": "Dasma / Imus / Bacoor / Zapote / Baclaran"
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            120.969621,
+            14.261441
+          ],
+          [
+            120.967737,
+            14.269326
+          ],
+          [
+            120.966177,
+            14.27237
+          ],
+          [
+            120.964758,
+            14.277216
+          ],
+          [
+            120.959737,
+            14.284782
+          ],
+          [
+            120.959275,
+            14.290119
+          ],
+          [
+            120.957768,
+            14.294539
+          ],
+          [
+            120.954299,
+            14.300472
+          ],
+          [
+            120.954052,
+            14.304193
+          ],
+          [
+            120.952478,
+            14.307579
+          ],
+          [
+            120.942883,
+            14.318233
+          ],
+          [
+            120.937162,
+            14.338187
+          ],
+          [
+            120.938293,
+            14.362236
+          ]
+        ]
+      }
+    }
+  ]
+}
