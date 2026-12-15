@@ -39,7 +39,24 @@ class _RouteComparisonScreenState extends State<RouteComparisonScreen> {
   void initState() {
     super.initState();
     _mapController = MapController();
-    _selectedOption = widget.options.first;
+    if (widget.options.isNotEmpty) {
+      _selectedOption = widget.options.first;
+    } else {
+      _selectedOption = TripOption(
+        id: 'NO_ROUTE',
+        legs: const [],
+        category: 'No jeepney route found',
+        fareBreakdown: FareBreakdown(
+          totalFare: 0,
+          regularTotalFare: 0,
+          discountedTotalFare: 0,
+          passengerType: PassengerFareType.regular,
+          jeepneyLegFares: const [],
+        ),
+        totalTimeMin: 0,
+        transferCount: 0,
+      );
+    }
   }
 
   TripOption _withPassengerType(TripOption option) {
@@ -101,11 +118,15 @@ class _RouteComparisonScreenState extends State<RouteComparisonScreen> {
         actions: [
           IconButton(
             icon: const Icon(Icons.star_border_rounded, color: Colors.black),
-            onPressed: () {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('Route saved to favorites!')),
-              );
-            },
+            onPressed: widget.options.isEmpty
+                ? null
+                : () {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Route saved to favorites!'),
+                      ),
+                    );
+                  },
           ),
         ],
       ),
@@ -211,7 +232,9 @@ class _RouteComparisonScreenState extends State<RouteComparisonScreen> {
                         return Polyline(
                           points: RouteGeometry.densify(s.path),
                           color: s.mode == TransitMode.walk
-                              ? Colors.grey
+                              ? s.isEstimatedStreetPath
+                                    ? Colors.grey
+                                    : Colors.blue.shade600
                               : const Color(0xFF006C3B),
                           strokeWidth: 4.5,
                           pattern: s.mode == TransitMode.walk
@@ -302,9 +325,42 @@ class _RouteComparisonScreenState extends State<RouteComparisonScreen> {
               Expanded(
                 child: ListView.builder(
                   padding: const EdgeInsets.only(bottom: 90),
-                  itemCount: widget.options.length + 1,
+                  itemCount: widget.options.isEmpty
+                      ? 2
+                      : widget.options.length + 1,
                   itemBuilder: (context, index) {
-                    if (index == widget.options.length) {
+                    if (widget.options.isEmpty && index == 0) {
+                      return const Padding(
+                        padding: EdgeInsets.all(24),
+                        child: Column(
+                          children: [
+                            Icon(
+                              Icons.directions_bus_outlined,
+                              size: 48,
+                              color: Colors.grey,
+                            ),
+                            SizedBox(height: 12),
+                            Text(
+                              'No reachable jeepney route found',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 16,
+                              ),
+                            ),
+                            SizedBox(height: 6),
+                            Text(
+                              'Try another nearby boarding or destination point.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(color: Colors.grey),
+                            ),
+                          ],
+                        ),
+                      );
+                    }
+                    if (widget.options.isEmpty
+                        ? index == 1
+                        : index == widget.options.length) {
                       return const Padding(
                         padding: EdgeInsets.fromLTRB(20, 8, 20, 100),
                         child: Text(

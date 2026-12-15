@@ -45,6 +45,7 @@ class TripLeg {
   final double? distanceFromRouteMeters;
   final String? paraLabel;
   final String? paraLandmark;
+  final bool isEstimatedStreetPath;
 
   const TripLeg({
     required this.mode,
@@ -71,6 +72,7 @@ class TripLeg {
     this.distanceFromRouteMeters,
     this.paraLabel,
     this.paraLandmark,
+    this.isEstimatedStreetPath = false,
   });
 
   TripLeg copyWith({
@@ -97,6 +99,7 @@ class TripLeg {
     double? distanceFromRouteMeters,
     String? paraLabel,
     String? paraLandmark,
+    bool? isEstimatedStreetPath,
   }) {
     return TripLeg(
       mode: mode,
@@ -124,6 +127,8 @@ class TripLeg {
           distanceFromRouteMeters ?? this.distanceFromRouteMeters,
       paraLabel: paraLabel ?? this.paraLabel,
       paraLandmark: paraLandmark ?? this.paraLandmark,
+      isEstimatedStreetPath:
+          isEstimatedStreetPath ?? this.isEstimatedStreetPath,
     );
   }
 }
@@ -135,6 +140,7 @@ class TripOption {
   final FareBreakdown fareBreakdown;
   final int totalTimeMin;
   final int transferCount;
+  final List<String> alternativePlacards;
 
   const TripOption({
     required this.id,
@@ -143,9 +149,26 @@ class TripOption {
     required this.fareBreakdown,
     required this.totalTimeMin,
     required this.transferCount,
+    this.alternativePlacards = const [],
   });
 
   int get totalFare => fareBreakdown.totalFare;
+
+  double get totalWalkingMeters => legs
+      .where((leg) => leg.mode == TransitMode.walk)
+      .fold(0.0, (total, leg) => total + leg.distanceKm * 1000);
+
+  double get effortScore {
+    final rideMinutes = legs
+        .where((leg) => leg.mode == TransitMode.jeepney)
+        .fold(0, (total, leg) => total + leg.estimatedTimeMin);
+    final walkingMinutes = totalWalkingMeters / 75;
+    return rideMinutes +
+        walkingMinutes * 1.8 +
+        transferCount * 12.0 +
+        (transferCount > 1 ? (transferCount - 1) * 8.0 : 0) +
+        totalFare * 0.15;
+  }
 
   TripOption copyWith({
     List<TripLeg>? legs,
@@ -153,6 +176,7 @@ class TripOption {
     FareBreakdown? fareBreakdown,
     int? totalTimeMin,
     int? transferCount,
+    List<String>? alternativePlacards,
   }) {
     return TripOption(
       id: id,
@@ -161,6 +185,7 @@ class TripOption {
       fareBreakdown: fareBreakdown ?? this.fareBreakdown,
       totalTimeMin: totalTimeMin ?? this.totalTimeMin,
       transferCount: transferCount ?? this.transferCount,
+      alternativePlacards: alternativePlacards ?? this.alternativePlacards,
     );
   }
 }

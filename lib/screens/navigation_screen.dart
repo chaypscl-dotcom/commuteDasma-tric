@@ -11,6 +11,7 @@ import '../models/trip_models.dart';
 import '../services/active_navigation_controller.dart';
 import '../services/jeepney_fare_calculator.dart';
 import '../services/route_geometry.dart';
+import '../services/walking_route_service.dart';
 
 class NavigationScreen extends StatefulWidget {
   final TripOption option;
@@ -316,12 +317,12 @@ class _NavigationScreenState extends State<NavigationScreen> {
     );
     final rideDuration = (rideDistanceKm / 15 * 60).round();
     final walkTarget = _walkTargetAfterRide(_legIndex);
-    final walkDistanceMeters = const Distance().as(
-      LengthUnit.Meter,
+    final walkRoute = WalkingRouteService.estimatedStreetPath(
       paraPoint,
       walkTarget,
     );
-    final walkDuration = (walkDistanceMeters / 75).round();
+    final walkDistanceMeters = walkRoute.distanceMeters;
+    final walkDuration = (walkRoute.durationSeconds / 60).round();
     final walkIndex = _walkLegAfterRide(_legIndex);
     final legs = [..._journeyOption.legs];
     final hasNextRide = _journeyOption.legs
@@ -345,11 +346,13 @@ class _NavigationScreenState extends State<NavigationScreen> {
       final walkLeg = legs[walkIndex];
       previousWalkDuration = walkLeg.estimatedTimeMin;
       legs[walkIndex] = walkLeg.copyWith(
-        path: [paraPoint, walkTarget],
+        path: walkRoute.points,
         distanceKm: walkDistanceMeters / 1000,
         estimatedTimeMin: walkDuration,
         instruction:
-            'Walk ${walkDistanceMeters.round()}m ($walkDuration min) to ${walkLeg.toName}',
+            'Walk ${walkDistanceMeters.round()} m ($walkDuration min) '
+            'via approximate streets to ${walkLeg.toName}',
+        isEstimatedStreetPath: true,
       );
     } else if (walkDistanceMeters > 0.5) {
       legs.insert(
@@ -359,12 +362,15 @@ class _NavigationScreenState extends State<NavigationScreen> {
           fromName: 'Alighting point',
           toName: hasNextRide ? 'Next jeepney boarding point' : widget.toName,
           instruction: hasNextRide
-              ? 'Walk ${walkDistanceMeters.round()}m ($walkDuration min) to the next jeepney'
-              : 'Walk ${walkDistanceMeters.round()}m ($walkDuration min) to ${widget.toName}',
-          path: [paraPoint, walkTarget],
+              ? 'Walk ${walkDistanceMeters.round()} m ($walkDuration min) '
+                    'via approximate streets to the next jeepney'
+              : 'Walk ${walkDistanceMeters.round()} m ($walkDuration min) '
+                    'via approximate streets to ${widget.toName}',
+          path: walkRoute.points,
           distanceKm: walkDistanceMeters / 1000,
           estimatedTimeMin: walkDuration,
           fare: 0,
+          isEstimatedStreetPath: true,
         ),
       );
     }
@@ -605,7 +611,9 @@ class _NavigationScreenState extends State<NavigationScreen> {
                             : displayOption.legs[i].path,
                       ),
                       color: displayOption.legs[i].mode == TransitMode.walk
-                          ? Colors.grey
+                          ? displayOption.legs[i].isEstimatedStreetPath
+                                ? Colors.grey
+                                : Colors.blue.shade600
                           : i == _legIndex
                           ? Colors.deepOrange
                           : const Color(0xFF006C3B),

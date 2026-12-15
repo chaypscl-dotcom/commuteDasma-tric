@@ -57,6 +57,21 @@ class RouteResultCard extends StatelessWidget {
             '${option.totalTimeMin} min  •  ${option.transferCount} transfer${option.transferCount == 1 ? '' : 's'}',
             style: const TextStyle(fontWeight: FontWeight.w600),
           ),
+          Text(
+            'Walk ${option.totalWalkingMeters.round()} m total',
+            style: const TextStyle(fontSize: 12, color: Colors.black54),
+          ),
+          if (option.alternativePlacards.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              'Also valid: ${option.alternativePlacards.join(', ')}',
+              style: const TextStyle(
+                color: Color(0xFF006C3B),
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
           const Divider(height: 20),
           for (var i = 0; i < option.legs.length; i++) ...[
             if (i > 0 &&
