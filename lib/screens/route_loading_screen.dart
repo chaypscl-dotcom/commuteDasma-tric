@@ -1,7 +1,9 @@
 import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:latlong2/latlong.dart';
-import '../models/transit_models.dart';
+
+import '../models/trip_models.dart';
 import '../services/routing_service.dart';
 import 'route_comparison_screen.dart';
 
@@ -34,7 +36,11 @@ class _RouteLoadingScreenState extends State<RouteLoadingScreen> {
 
   Future<void> _fetchRoutes() async {
     await _routingService.init();
-    final options = await _routingService.findRoutes(widget.fromPoint, widget.toPoint);
+    final options = await _routingService.findRoutes(
+      widget.fromPoint,
+      widget.toPoint,
+      passengerType: PassengerFareType.regular,
+    );
 
     if (mounted) {
       Navigator.of(context).pushReplacement(
@@ -70,15 +76,28 @@ class _RouteLoadingScreenState extends State<RouteLoadingScreen> {
                       color: const Color(0xFF006C3B),
                       borderRadius: BorderRadius.circular(8),
                     ),
-                    child: const Icon(Icons.directions_bus, color: Colors.amber, size: 20),
+                    child: const Icon(
+                      Icons.directions_bus,
+                      color: Colors.amber,
+                      size: 20,
+                    ),
                   ),
                   const SizedBox(width: 8),
                   RichText(
                     text: const TextSpan(
-                      style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+                      style: TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.bold,
+                      ),
                       children: [
-                        TextSpan(text: 'Commute', style: TextStyle(color: Colors.black)),
-                        TextSpan(text: 'Dasma', style: TextStyle(color: Color(0xFF006C3B))),
+                        TextSpan(
+                          text: 'Commute',
+                          style: TextStyle(color: Colors.black),
+                        ),
+                        TextSpan(
+                          text: 'Dasma',
+                          style: TextStyle(color: Color(0xFF006C3B)),
+                        ),
                       ],
                     ),
                   ),
@@ -92,10 +111,16 @@ class _RouteLoadingScreenState extends State<RouteLoadingScreen> {
                 decoration: BoxDecoration(
                   color: const Color(0xFFF1F8F5),
                   borderRadius: BorderRadius.circular(24),
-                  border: Border.all(color: const Color(0xFF006C3B).withValues(alpha: 0.2)),
+                  border: Border.all(
+                    color: const Color(0xFF006C3B).withValues(alpha: 0.2),
+                  ),
                 ),
                 child: const Center(
-                  child: Icon(Icons.map_rounded, size: 100, color: Color(0xFF006C3B)),
+                  child: Icon(
+                    Icons.map_rounded,
+                    size: 100,
+                    color: Color(0xFF006C3B),
+                  ),
                 ),
               ),
               const SizedBox(height: 40),

@@ -1,26 +1,104 @@
 import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:latlong2/latlong.dart';
-import '../models/transit_models.dart';
+
 import '../models/jeepney_route_model.dart';
+import '../models/transit_models.dart';
+import '../models/trip_models.dart';
+import 'jeepney_fare_calculator.dart';
+import 'route_geometry.dart';
 
 class _RoutingParams {
   final LatLng from;
   final LatLng to;
   final List<JeepneyFeature> features;
+  final List<_TransferEdge> transferEdges;
+  final List<TransitStop> stops;
+  final PassengerFareType passengerType;
+  final double walkingRadiusMeters;
 
-  _RoutingParams({
+  const _RoutingParams({
     required this.from,
     required this.to,
     required this.features,
+    required this.transferEdges,
+    required this.stops,
+    required this.passengerType,
+    required this.walkingRadiusMeters,
+  });
+}
+
+class _Projection {
+  final LatLng point;
+  final double distanceMeters;
+  final double position;
+
+  const _Projection(this.point, this.distanceMeters, this.position);
+}
+
+class _TransferEdge {
+  final int fromRoute;
+  final int toRoute;
+  final double fromPosition;
+  final double toPosition;
+  final LatLng fromPoint;
+  final LatLng toPoint;
+  final double distanceMeters;
+
+  const _TransferEdge({
+    required this.fromRoute,
+    required this.toRoute,
+    required this.fromPosition,
+    required this.toPosition,
+    required this.fromPoint,
+    required this.toPoint,
+    required this.distanceMeters,
+  });
+}
+
+class _IndexedSegment {
+  final int id;
+  final int routeIndex;
+  final int segmentIndex;
+  final LatLng start;
+  final LatLng end;
+
+  const _IndexedSegment({
+    required this.id,
+    required this.routeIndex,
+    required this.segmentIndex,
+    required this.start,
+    required this.end,
+  });
+}
+
+class _Ride {
+  final int routeIndex;
+  final _Projection start;
+  final _Projection end;
+  final List<LatLng> path;
+  final double distanceMeters;
+
+  const _Ride({
+    required this.routeIndex,
+    required this.start,
+    required this.end,
+    required this.path,
+    required this.distanceMeters,
   });
 }
 
 class JeepneyRoutingService {
   final List<JeepneyFeature> _allFeatures = [];
-
+  final List<TransitStop> _knownStops = [];
   bool _isInitialized = false;
+  Future<void>? _initialization;
+
+  static List<_TransferEdge>? _transferEdgeCache;
+  static Future<List<_TransferEdge>>? _transferEdgeBuild;
+
   bool get isInitialized => _isInitialized;
 
   static const List<String> routeFiles = [
@@ -55,521 +133,718 @@ class JeepneyRoutingService {
     'TRECE_to_Dasma_Bayan_to_Salitran_Imus_Aguinaldo_Highway_and_Imus_Salitran_to_Trece_Aguinaldo_Highway.geojson',
   ];
 
-  Future<void> init() async {
+  Future<void> init() => _initialization ??= _loadRoutes();
+
+  Future<void> _loadRoutes() async {
     if (_isInitialized) return;
     _allFeatures.clear();
 
-    for (String fileName in routeFiles) {
+    for (final fileName in routeFiles) {
       try {
-        final String content = await rootBundle.loadString('assets/jeepney_routes/$fileName');
-        final Map<String, dynamic> data = json.decode(content);
-        final List featuresJson = data['features'] ?? [];
-        for (var f in featuresJson) {
-          if (f['geometry'] != null && f['geometry']['coordinates'] != null) {
-            final feature = JeepneyFeature.fromJson(f);
-            if (feature.coordinates.length >= 2) {
-              _allFeatures.add(feature);
-            }
+        final content = await rootBundle.loadString(
+          'assets/jeepney_routes/$fileName',
+        );
+        final data = json.decode(content) as Map<String, dynamic>;
+        final features = data['features'] as List? ?? const [];
+        for (final rawFeature in features) {
+          if (rawFeature is! Map<String, dynamic>) continue;
+          final geometry = rawFeature['geometry'];
+          if (geometry is! Map<String, dynamic> ||
+              geometry['coordinates'] == null) {
+            continue;
+          }
+          final feature = JeepneyFeature.fromJson(rawFeature);
+          if (feature.coordinates.length >= 2) {
+            _allFeatures.add(feature);
           }
         }
-      } catch (e) {
-        // Skip malformed or unreadable geojson silently
+      } catch (error, stackTrace) {
+        debugPrint('Unable to load Jeepney GeoJSON "$fileName": $error');
+        debugPrintStack(stackTrace: stackTrace);
       }
     }
+
+    try {
+      final content = await rootBundle.loadString(
+        'assets/data/dasma_transit_data.json',
+      );
+      final data = json.decode(content) as Map<String, dynamic>;
+      final stops = data['stops'] as List? ?? const [];
+      for (final rawStop in stops) {
+        if (rawStop is Map<String, dynamic>) {
+          _knownStops.add(TransitStop.fromJson(rawStop));
+        }
+      }
+    } catch (error, stackTrace) {
+      debugPrint('Unable to load local stop/landmark context: $error');
+      debugPrintStack(stackTrace: stackTrace);
+    }
+
     _isInitialized = true;
   }
 
-  /// Calculates jeepney routes from [from] to [to]
-  Future<List<CommuteOption>> findJeepneyRoutes(LatLng from, LatLng to) async {
+  Future<List<_TransferEdge>> _getTransferEdges() async {
+    final cached = _transferEdgeCache;
+    if (cached != null) return cached;
+
+    final pending = _transferEdgeBuild ??= compute(
+      _buildTransferEdges,
+      List<JeepneyFeature>.unmodifiable(_allFeatures),
+    );
+    try {
+      final edges = await pending;
+      _transferEdgeCache = edges;
+      return edges;
+    } finally {
+      _transferEdgeBuild = null;
+    }
+  }
+
+  Future<List<TripOption>> findJeepneyRoutes(
+    LatLng from,
+    LatLng to, {
+    PassengerFareType passengerType = PassengerFareType.regular,
+  }) async {
     await init();
+    final transferEdges = await _getTransferEdges();
 
-    // Move heavy spatial calculations to an isolate using compute to prevent freezing UI/ANR
-    return compute(_findJeepneyRoutesIsolate, _RoutingParams(from: from, to: to, features: _allFeatures));
+    final params = _RoutingParams(
+      from: from,
+      to: to,
+      features: List<JeepneyFeature>.unmodifiable(_allFeatures),
+      transferEdges: transferEdges,
+      stops: List<TransitStop>.unmodifiable(_knownStops),
+      passengerType: passengerType,
+      walkingRadiusMeters: 500,
+    );
+    var options = await compute(_findRoutes, params);
+    if (options.isEmpty) {
+      options = await compute(
+        _findRoutes,
+        _RoutingParams(
+          from: from,
+          to: to,
+          features: params.features,
+          transferEdges: transferEdges,
+          stops: params.stops,
+          passengerType: passengerType,
+          walkingRadiusMeters: 800,
+        ),
+      );
+    }
+    if (options.isNotEmpty) return options;
+    return [_walkingOnly(from, to, passengerType)];
   }
 
-  static List<CommuteOption> _findJeepneyRoutesIsolate(_RoutingParams params) {
-    final from = params.from;
-    final to = params.to;
+  static List<TripOption> _findRoutes(_RoutingParams params) {
     final features = params.features;
-    final distanceCalc = const Distance();
+    if (features.isEmpty) return const [];
 
-    // Determine overall travel direction (where the user is coming FROM and going TO)
-    bool isGoingNorthbound = to.latitude > from.latitude;
-    String userDirection = isGoingNorthbound ? "Northbound" : "Southbound";
-
-    // 1. First search direct (single jeepney) routes
-    List<CommuteOption> directOptions = _findDirectRoutesIsolate(params, distanceCalc);
-
-    // 2. Search multi-modal / transfer routes (2 jeepney legs with a transfer hub / walk)
-    List<CommuteOption> transferOptions = _findTransferRoutesIsolate(params, distanceCalc);
-
-    List<CommuteOption> allOptions = [...directOptions, ...transferOptions];
-
-    if (allOptions.isEmpty) {
-      return [_generateDirectWalkOptionStatic(from, to, distanceCalc)];
+    final outgoing = <int, List<_TransferEdge>>{};
+    for (final edge in params.transferEdges) {
+      outgoing.putIfAbsent(edge.fromRoute, () => []).add(edge);
     }
 
-    // Sort options: prioritize transfers count, then fare, then total time
-    allOptions.sort((a, b) {
-      int transferComp = a.transferCount.compareTo(b.transferCount);
-      if (transferComp != 0) return transferComp;
-      return a.totalTimeMin.compareTo(b.totalTimeMin);
-    });
-
-    // Tag top options clearly Sakay.ph style
-    List<CommuteOption> finalOptions = [];
-    for (int i = 0; i < allOptions.length && i < 4; i++) {
-      var opt = allOptions[i];
-      String category = opt.category;
-      if (i == 0 && opt.transferCount == 0) category = 'Recommended (Direct)';
-      if (i == 0 && opt.transferCount > 0) category = 'Recommended (1 Transfer)';
-      if (i == 1) category = 'Cheapest';
-      if (i == 2) category = 'Alternative Route';
-
-      finalOptions.add(CommuteOption(
-        id: opt.id,
-        segments: opt.segments,
-        category: category,
-        totalFare: opt.totalFare,
-        totalTimeMin: opt.totalTimeMin,
-        transferCount: opt.transferCount,
-      ));
+    final starts = <int, List<_Projection>>{};
+    final ends = <int, List<_Projection>>{};
+    for (var i = 0; i < features.length; i++) {
+      starts[i] = _projectAll(
+        params.from,
+        features[i].coordinates,
+        params.walkingRadiusMeters,
+      );
+      ends[i] = _projectAll(
+        params.to,
+        features[i].coordinates,
+        params.walkingRadiusMeters,
+      );
     }
 
-    return finalOptions;
-  }
-
-  static List<CommuteOption> _findDirectRoutesIsolate(_RoutingParams params, Distance distanceCalc) {
-    final from = params.from;
-    final to = params.to;
-    final features = params.features;
-    bool isGoingNorthbound = to.latitude > from.latitude;
-    String userDirection = isGoingNorthbound ? "Northbound" : "Southbound";
-
-    List<_MatchedJeepRoute> candidates = [];
-
-    for (var feature in features) {
-      final coords = feature.coordinates;
-      _PointProjection bestFrom = _getClosestPointOnPathStatic(from, coords, distanceCalc);
-      _PointProjection bestTo = _getClosestPointOnPathStatic(to, coords, distanceCalc);
-
-      if (bestFrom.distanceMeters <= 1200 && bestTo.distanceMeters <= 1200) {
-        int startIndex = bestFrom.segmentIndex;
-        int endIndex = bestTo.segmentIndex;
-
-        bool isRouteDirectionMatching = true;
-        if (feature.bound != null) {
-          if (isGoingNorthbound && feature.bound!.toLowerCase().contains("south")) {
-            isRouteDirectionMatching = false;
-          } else if (!isGoingNorthbound && feature.bound!.toLowerCase().contains("north")) {
-            isRouteDirectionMatching = false;
-          }
-        }
-
-        String displayPlacard = feature.placard;
-        if (!displayPlacard.contains("bound") && !displayPlacard.contains("Bound")) {
-          displayPlacard = "$displayPlacard ($userDirection)";
-        }
-
-        double rideDistanceMeters = 0;
-        List<LatLng> ridePath = [];
-
-        if (startIndex <= endIndex) {
-          ridePath.add(bestFrom.projectedPoint);
-          for (int i = startIndex + 1; i <= endIndex; i++) {
-            ridePath.add(coords[i]);
-          }
-          ridePath.add(bestTo.projectedPoint);
-        } else {
-          ridePath.add(bestFrom.projectedPoint);
-          for (int i = startIndex; i > endIndex; i--) {
-            ridePath.add(coords[i]);
-          }
-          ridePath.add(bestTo.projectedPoint);
-        }
-
-        for (int i = 0; i < ridePath.length - 1; i++) {
-          rideDistanceMeters += distanceCalc.as(LengthUnit.Meter, ridePath[i], ridePath[i + 1]);
-        }
-
-        if (rideDistanceMeters > 100) {
-          double totalWalkMeters = bestFrom.distanceMeters + bestTo.distanceMeters;
-          double directionPenalty = isRouteDirectionMatching ? 0 : 5000;
-
-          candidates.add(_MatchedJeepRoute(
-            feature: feature,
-            displayPlacard: displayPlacard,
-            boundDirection: userDirection,
-            walkToPoint: bestFrom.projectedPoint,
-            walkFromPoint: bestTo.projectedPoint,
-            walkToDistanceMeters: bestFrom.distanceMeters,
-            walkFromDistanceMeters: bestTo.distanceMeters,
-            rideDistanceMeters: rideDistanceMeters,
-            ridePath: ridePath,
-            totalScore: rideDistanceMeters + (totalWalkMeters * 3) + directionPenalty,
-          ));
-        }
+    final finalRoutes = <int>{
+      for (final entry in ends.entries)
+        if (entry.value.isNotEmpty) entry.key,
+    };
+    final routesThatCanReachFinal = <int>{...finalRoutes};
+    for (final edge in params.transferEdges) {
+      if (finalRoutes.contains(edge.toRoute)) {
+        routesThatCanReachFinal.add(edge.fromRoute);
       }
     }
 
-    candidates.sort((a, b) => a.totalScore.compareTo(b.totalScore));
-
-    Map<String, _MatchedJeepRoute> uniqueRoutes = {};
-    for (var c in candidates) {
-      String key = c.feature.placard;
-      if (!uniqueRoutes.containsKey(key)) {
-        uniqueRoutes[key] = c;
+    final found = <String, TripOption>{};
+    for (var routeIndex = 0; routeIndex < features.length; routeIndex++) {
+      for (final start in starts[routeIndex]!) {
+        _searchFrom(
+          params: params,
+          currentRoute: routeIndex,
+          currentStart: start,
+          startWalkMeters: start.distanceMeters,
+          usedRoutes: {routeIndex},
+          rides: const [],
+          transferWalks: const [],
+          outgoing: outgoing,
+          ends: ends,
+          finalRoutes: finalRoutes,
+          routesThatCanReachFinal: routesThatCanReachFinal,
+          found: found,
+        );
       }
     }
 
-    List<CommuteOption> options = [];
-    for (var match in uniqueRoutes.values.take(3)) {
-      options.add(_buildCommuteOptionStatic(from, to, match, 'Direct Jeep'));
-    }
-    return options;
+    final ranked = found.values.toList()..sort(_compareOptions);
+
+    return ranked.take(3).toList();
   }
 
-  static List<CommuteOption> _findTransferRoutesIsolate(_RoutingParams params, Distance distanceCalc) {
-    final from = params.from;
-    final to = params.to;
-    final features = params.features;
+  static void _searchFrom({
+    required _RoutingParams params,
+    required int currentRoute,
+    required _Projection currentStart,
+    required double startWalkMeters,
+    required Set<int> usedRoutes,
+    required List<_Ride> rides,
+    required List<_TransferEdge> transferWalks,
+    required Map<int, List<_TransferEdge>> outgoing,
+    required Map<int, List<_Projection>> ends,
+    required Set<int> finalRoutes,
+    required Set<int> routesThatCanReachFinal,
+    required Map<String, TripOption> found,
+  }) {
+    final feature = params.features[currentRoute];
+    for (final end in ends[currentRoute]!) {
+      if (end.position <= currentStart.position) continue;
+      final ride = _createRide(
+        currentRoute,
+        currentStart,
+        end,
+        feature.coordinates,
+      );
+      if (ride == null || ride.distanceMeters < 100) continue;
+      _saveOption(
+        params: params,
+        rides: [...rides, ride],
+        transferWalks: transferWalks,
+        initialWalkMeters: rides.isEmpty ? startWalkMeters : 0,
+        finalWalkMeters: end.distanceMeters,
+        found: found,
+      );
+    }
 
-    // Major transfer hubs in Dasma (Kadiwa, Pala-Pala, Bayan Plaza, Salitran)
-    final List<Map<String, dynamic>> transferHubs = [
-      {'name': 'Kadiwa Market Junction', 'point': const LatLng(14.3216, 120.9412)},
-      {'name': 'SM Pala-Pala Terminal', 'point': const LatLng(14.3017, 120.9575)},
-      {'name': 'Dasmariñas Bayan Plaza', 'point': const LatLng(14.3284, 120.9329)},
-      {'name': 'Salitran Crossing', 'point': const LatLng(14.3437, 120.9549)},
-      {'name': 'WalterMart Dasma', 'point': const LatLng(14.3188, 120.9585)},
-    ];
+    if (rides.length >= 2) return;
+    for (final edge in outgoing[currentRoute] ?? const <_TransferEdge>[]) {
+      if (edge.fromPosition <= currentStart.position ||
+          usedRoutes.contains(edge.toRoute) ||
+          !(rides.isEmpty ? routesThatCanReachFinal : finalRoutes).contains(
+            edge.toRoute,
+          )) {
+        continue;
+      }
+      final ride = _createRide(
+        currentRoute,
+        currentStart,
+        _Projection(edge.fromPoint, 0, edge.fromPosition),
+        feature.coordinates,
+      );
+      if (ride == null || ride.distanceMeters < 100) continue;
 
-    List<CommuteOption> options = [];
+      _searchFrom(
+        params: params,
+        currentRoute: edge.toRoute,
+        currentStart: _Projection(edge.toPoint, 0, edge.toPosition),
+        startWalkMeters: 0,
+        usedRoutes: {...usedRoutes, edge.toRoute},
+        rides: [...rides, ride],
+        transferWalks: [...transferWalks, edge],
+        outgoing: outgoing,
+        ends: ends,
+        finalRoutes: finalRoutes,
+        routesThatCanReachFinal: routesThatCanReachFinal,
+        found: found,
+      );
+    }
+  }
 
-    for (var hub in transferHubs) {
-      LatLng hubPoint = hub['point'] as LatLng;
-      String hubName = hub['name'] as String;
+  static void _saveOption({
+    required _RoutingParams params,
+    required List<_Ride> rides,
+    required List<_TransferEdge> transferWalks,
+    required double initialWalkMeters,
+    required double finalWalkMeters,
+    required Map<String, TripOption> found,
+  }) {
+    final fares = <int>[];
+    var regularFare = 0;
+    var discountedFare = 0;
+    var rideTime = 0;
+    var totalWalkMeters = initialWalkMeters + finalWalkMeters;
+    for (final ride in rides) {
+      final feature = params.features[ride.routeIndex];
+      final distanceKm = ride.distanceMeters / 1000;
+      final regular = JeepneyFareCalculator.calculateFare(
+        distanceKm,
+        isModern: feature.isModern,
+      );
+      final discounted = JeepneyFareCalculator.calculateFare(
+        distanceKm,
+        passengerType: PassengerFareType.student,
+        isModern: feature.isModern,
+      );
+      fares.add(
+        JeepneyFareCalculator.calculateFare(
+          distanceKm,
+          passengerType: params.passengerType,
+          isModern: feature.isModern,
+        ),
+      );
+      regularFare += regular;
+      discountedFare += discounted;
+      rideTime += (distanceKm / 15 * 60).round();
+    }
+    for (final transfer in transferWalks) {
+      totalWalkMeters += transfer.distanceMeters;
+    }
 
-      // Leg 1: From origin to Hub
-      var leg1Matches = _findBestRouteForLeg(from, hubPoint, features, distanceCalc);
-      // Leg 2: From Hub to destination
-      var leg2Matches = _findBestRouteForLeg(hubPoint, to, features, distanceCalc);
+    final transfersCount = rides.length - 1;
+    final transferPenalty = transfersCount * 6;
+    final totalTime =
+        (totalWalkMeters / 75).round() + rideTime + transferPenalty;
+    final totalFare = fares.fold<int>(0, (sum, fare) => sum + fare);
+    final routeIds = rides
+        .map((ride) => params.features[ride.routeIndex].routeId)
+        .join('_');
+    final id = '${routeIds}_${rides.length}legs';
+    final previous = found[id];
+    if (previous != null &&
+        _compareScore(
+              totalTime,
+              transfersCount,
+              totalFare,
+              previous.totalTimeMin,
+              previous.transferCount,
+              previous.totalFare,
+            ) >=
+            0) {
+      return;
+    }
+    if (previous == null && found.length >= 3) {
+      final worst = found.values.reduce(
+        (a, b) => _compareOptions(a, b) > 0 ? a : b,
+      );
+      if (_compareScore(
+            totalTime,
+            transfersCount,
+            totalFare,
+            worst.totalTimeMin,
+            worst.transferCount,
+            worst.totalFare,
+          ) >=
+          0) {
+        return;
+      }
+    }
 
-      if (leg1Matches != null && leg2Matches != null && leg1Matches.feature.routeId != leg2Matches.feature.routeId) {
-        // Build 2-leg transfer commute option
-        double walk1 = leg1Matches.walkToDistanceMeters / 1000.0;
-        double ride1 = leg1Matches.rideDistanceMeters / 1000.0;
-        double walkHub = distanceCalc.as(LengthUnit.Meter, leg1Matches.walkFromPoint, leg2Matches.walkToPoint) / 1000.0;
-        double ride2 = leg2Matches.rideDistanceMeters / 1000.0;
-        double walk2 = leg2Matches.walkFromDistanceMeters / 1000.0;
+    final legs = <TripLeg>[];
 
-        double fare1 = 13.0 + (ride1 > 4.0 ? (ride1 - 4.0) * 1.80 : 0);
-        double fare2 = 13.0 + (ride2 > 4.0 ? (ride2 - 4.0) * 1.80 : 0);
-        double totalFare = double.parse((fare1 + fare2).toStringAsFixed(2));
+    if (initialWalkMeters > 5) {
+      legs.add(
+        _walkLeg(
+          params.from,
+          rides.first.start.point,
+          initialWalkMeters,
+          'Origin',
+          '${params.features[rides.first.routeIndex].placard} boarding point',
+        ),
+      );
+    }
 
-        double totalWalkKm = walk1 + walkHub + walk2;
-        double totalTimeMin = (totalWalkKm * 12.0) + (ride1 * 3.5) + (ride2 * 3.5) + 6.0; // +6 min wait/transfer
+    for (var i = 0; i < rides.length; i++) {
+      final ride = rides[i];
+      final feature = params.features[ride.routeIndex];
+      final distanceKm = ride.distanceMeters / 1000;
+      final duration = (distanceKm / 15 * 60).round();
+      final fare = fares[i];
+      final landmark = _nearestStopName(ride.end.point, params.stops);
+      final landmarkSuffix = landmark == null ? '' : ' near $landmark';
 
-        List<RouteSegment> segments = [];
-
-        // Walk to first jeep
-        if (walk1 > 0.03) {
-          segments.add(RouteSegment(
-            mode: TransitMode.walk,
-            fromName: 'Origin Location',
-            toName: 'Jeepney Stop (${leg1Matches.feature.placard})',
-            path: [from, leg1Matches.walkToPoint],
-            distanceKm: double.parse(walk1.toStringAsFixed(2)),
-            estimatedTimeMin: (walk1 * 12.0).roundToDouble(),
-            fare: 0,
-          ));
-        }
-
-        // Ride Jeep 1
-        segments.add(RouteSegment(
+      final isTransferAlight = i < transferWalks.length;
+      final boardingName = i == 0
+          ? 'Boarding point near origin'
+          : 'Transfer boarding point';
+      final alightingName = isTransferAlight
+          ? 'Transfer point'
+          : 'Alighting point near destination';
+      legs.add(
+        TripLeg(
           mode: TransitMode.jeepney,
-          fromName: 'Board: ${leg1Matches.feature.placard}',
-          toName: 'Transfer Hub: $hubName',
-          path: leg1Matches.ridePath,
-          distanceKm: double.parse(ride1.toStringAsFixed(2)),
-          estimatedTimeMin: (ride1 * 3.5).roundToDouble(),
-          fare: double.parse(fare1.toStringAsFixed(2)),
-        ));
+          fromName: boardingName,
+          toName: alightingName,
+          instruction:
+              'Ride ${feature.placard} from $boardingName to $alightingName',
+          path: ride.path,
+          distanceKm: distanceKm,
+          estimatedTimeMin: duration,
+          fare: fare,
+          routeId: feature.routeId,
+          placard: feature.placard,
+          bound: feature.bound,
+          origin: feature.origin,
+          destination: feature.destination,
+          via: feature.via,
+          isModern: feature.isModern,
+          routePath: feature.coordinates,
+          boardingCoordIndex: ride.start.position.floor(),
+          alightingCoordIndex: ride.end.position.floor(),
+          boardingPosition: ride.start.position,
+          alightingPosition: ride.end.position,
+          paraPoint: ride.end.point,
+          distanceFromRouteMeters: isTransferAlight
+              ? transferWalks[i].distanceMeters
+              : finalWalkMeters,
+          paraLandmark: landmark,
+          paraLabel: isTransferAlight
+              ? 'Alight here to transfer$landmarkSuffix'
+              : 'Para here$landmarkSuffix (~${finalWalkMeters.round()}m walk to destination)',
+        ),
+      );
 
-        // Transfer Walk at Hub
-        segments.add(RouteSegment(
-          mode: TransitMode.walk,
-          fromName: 'Transfer Hub: $hubName',
-          toName: 'Next Jeep Pick-up (${leg2Matches.feature.placard})',
-          path: [leg1Matches.walkFromPoint, leg2Matches.walkToPoint],
-          distanceKm: double.parse(walkHub.toStringAsFixed(2)),
-          estimatedTimeMin: (walkHub * 12.0 + 3).roundToDouble(),
-          fare: 0,
-        ));
-
-        // Ride Jeep 2
-        segments.add(RouteSegment(
-          mode: TransitMode.jeepney,
-          fromName: 'Transfer Board: ${leg2Matches.feature.placard}',
-          toName: 'Drop-off near destination',
-          path: leg2Matches.ridePath,
-          distanceKm: double.parse(ride2.toStringAsFixed(2)),
-          estimatedTimeMin: (ride2 * 3.5).roundToDouble(),
-          fare: double.parse(fare2.toStringAsFixed(2)),
-        ));
-
-        // Walk to destination
-        if (walk2 > 0.03) {
-          segments.add(RouteSegment(
-            mode: TransitMode.walk,
-            fromName: 'Drop-off Point',
-            toName: 'Final Destination',
-            path: [leg2Matches.walkFromPoint, to],
-            distanceKm: double.parse(walk2.toStringAsFixed(2)),
-            estimatedTimeMin: (walk2 * 12.0).roundToDouble(),
-            fare: 0,
-          ));
-        }
-
-        options.add(CommuteOption(
-          id: 'TRANSFER_${leg1Matches.feature.routeId}_${leg2Matches.feature.routeId}',
-          segments: segments,
-          category: 'Jeepney Transfer via $hubName',
-          totalFare: totalFare,
-          totalTimeMin: totalTimeMin.roundToDouble(),
-          transferCount: 1,
-        ));
-      }
-    }
-
-    return options;
-  }
-
-  static _MatchedJeepRoute? _findBestRouteForLeg(LatLng start, LatLng end, List<JeepneyFeature> features, Distance distanceCalc) {
-    _MatchedJeepRoute? best;
-    double bestScore = double.infinity;
-
-    for (var f in features) {
-      final coords = f.coordinates;
-      var pStart = _getClosestPointOnPathStatic(start, coords, distanceCalc);
-      var pEnd = _getClosestPointOnPathStatic(end, coords, distanceCalc);
-
-      if (pStart.distanceMeters <= 1000 && pEnd.distanceMeters <= 1000) {
-        int idx1 = pStart.segmentIndex;
-        int idx2 = pEnd.segmentIndex;
-        double rideDist = 0;
-        List<LatLng> path = [];
-
-        if (idx1 <= idx2) {
-          path.add(pStart.projectedPoint);
-          for (int i = idx1 + 1; i <= idx2; i++) {
-            path.add(coords[i]);
-          }
-          path.add(pEnd.projectedPoint);
-        } else {
-          path.add(pStart.projectedPoint);
-          for (int i = idx1; i > idx2; i--) {
-            path.add(coords[i]);
-          }
-          path.add(pEnd.projectedPoint);
-        }
-
-        for (int i = 0; i < path.length - 1; i++) {
-          rideDist += distanceCalc.as(LengthUnit.Meter, path[i], path[i + 1]);
-        }
-
-        if (rideDist > 100) {
-          double score = rideDist + (pStart.distanceMeters + pEnd.distanceMeters) * 2;
-          if (score < bestScore) {
-            bestScore = score;
-            best = _MatchedJeepRoute(
-              feature: f,
-              displayPlacard: f.placard,
-              boundDirection: 'Forward',
-              walkToPoint: pStart.projectedPoint,
-              walkFromPoint: pEnd.projectedPoint,
-              walkToDistanceMeters: pStart.distanceMeters,
-              walkFromDistanceMeters: pEnd.distanceMeters,
-              rideDistanceMeters: rideDist,
-              ridePath: path,
-              totalScore: score,
-            );
-          }
+      if (isTransferAlight) {
+        final transfer = transferWalks[i];
+        if (transfer.distanceMeters > 5) {
+          legs.add(
+            _walkLeg(
+              transfer.fromPoint,
+              transfer.toPoint,
+              transfer.distanceMeters,
+              alightingName,
+              '${params.features[transfer.toRoute].placard} boarding point',
+            ),
+          );
         }
       }
     }
-    return best;
+
+    if (finalWalkMeters > 5) {
+      legs.add(
+        _walkLeg(
+          rides.last.end.point,
+          params.to,
+          finalWalkMeters,
+          'Alighting point near destination',
+          'Destination',
+        ),
+      );
+    }
+
+    found[id] = TripOption(
+      id: id,
+      legs: legs,
+      category: transfersCount == 0 ? 'Direct Jeepney' : 'Jeepney Transfer',
+      fareBreakdown: FareBreakdown(
+        totalFare: totalFare,
+        regularTotalFare: regularFare,
+        discountedTotalFare: discountedFare,
+        passengerType: params.passengerType,
+        jeepneyLegFares: List.unmodifiable(fares),
+      ),
+      totalTimeMin: totalTime,
+      transferCount: transfersCount,
+    );
+    if (found.length > 3) {
+      final worst = found.values.reduce(
+        (a, b) => _compareOptions(a, b) > 0 ? a : b,
+      );
+      found.remove(worst.id);
+    }
   }
 
-  static CommuteOption _buildCommuteOptionStatic(
+  static int _compareOptions(TripOption a, TripOption b) {
+    return _compareScore(
+      a.totalTimeMin,
+      a.transferCount,
+      a.totalFare,
+      b.totalTimeMin,
+      b.transferCount,
+      b.totalFare,
+    );
+  }
+
+  static int _compareScore(
+    int timeA,
+    int transfersA,
+    int fareA,
+    int timeB,
+    int transfersB,
+    int fareB,
+  ) {
+    final timeComparison = timeA.compareTo(timeB);
+    if (timeComparison != 0) return timeComparison;
+    final transferComparison = transfersA.compareTo(transfersB);
+    if (transferComparison != 0) return transferComparison;
+    return fareA.compareTo(fareB);
+  }
+
+  static TripLeg _walkLeg(
     LatLng from,
     LatLng to,
-    _MatchedJeepRoute match,
-    String category,
+    double distanceMeters,
+    String fromName,
+    String toName,
   ) {
-    double walkToKm = match.walkToDistanceMeters / 1000.0;
-    double walkFromKm = match.walkFromDistanceMeters / 1000.0;
-    double rideKm = match.rideDistanceMeters / 1000.0;
-
-    double jeepFare = 13.0;
-    if (rideKm > 4.0) {
-      jeepFare += (rideKm - 4.0) * 1.80;
-    }
-    jeepFare = double.parse(jeepFare.toStringAsFixed(2));
-
-    double walkTimeMin = ((walkToKm + walkFromKm) * 12.0);
-    double jeepTimeMin = (rideKm * 3.5);
-    double totalTimeMin = (walkTimeMin + jeepTimeMin + 3.0).roundToDouble();
-
-    List<RouteSegment> segments = [];
-
-    if (walkToKm > 0.03) {
-      segments.add(RouteSegment(
-        mode: TransitMode.walk,
-        fromName: 'Origin (${match.boundDirection == "Northbound" ? "Coming from South" : "Coming from North"})',
-        toName: 'Jeepney Pick-up (${match.displayPlacard})',
-        path: [from, match.walkToPoint],
-        distanceKm: double.parse(walkToKm.toStringAsFixed(2)),
-        estimatedTimeMin: (walkToKm * 12.0).roundToDouble(),
-        fare: 0,
-      ));
-    }
-
-    segments.add(RouteSegment(
-      mode: TransitMode.jeepney,
-      fromName: 'Board: ${match.displayPlacard}',
-      toName: 'Drop-off: Near Destination',
-      path: match.ridePath,
-      distanceKm: double.parse(rideKm.toStringAsFixed(2)),
-      estimatedTimeMin: jeepTimeMin.roundToDouble(),
-      fare: jeepFare,
-    ));
-
-    if (walkFromKm > 0.03) {
-      segments.add(RouteSegment(
-        mode: TransitMode.walk,
-        fromName: 'Jeepney Drop-off Point',
-        toName: 'Final Destination',
-        path: [match.walkFromPoint, to],
-        distanceKm: double.parse(walkFromKm.toStringAsFixed(2)),
-        estimatedTimeMin: (walkFromKm * 12.0).roundToDouble(),
-        fare: 0,
-      ));
-    }
-
-    return CommuteOption(
-      id: match.feature.routeId,
-      segments: segments,
-      category: category,
-      totalFare: jeepFare,
-      totalTimeMin: totalTimeMin,
-      transferCount: 0,
+    final roundedMeters = distanceMeters.round();
+    final minutes = (distanceMeters / 75).round();
+    return TripLeg(
+      mode: TransitMode.walk,
+      fromName: fromName,
+      toName: toName,
+      instruction: 'Walk ${roundedMeters}m ($minutes min) to $toName',
+      path: [from, to],
+      distanceKm: distanceMeters / 1000,
+      estimatedTimeMin: minutes,
+      fare: 0,
     );
   }
 
-  static CommuteOption _generateDirectWalkOptionStatic(LatLng from, LatLng to, Distance distanceCalc) {
-    double distKm = distanceCalc.as(LengthUnit.Meter, from, to) / 1000.0;
-    double timeMin = (distKm * 12.0).roundToDouble();
+  static String? _nearestStopName(LatLng point, List<TransitStop> stops) {
+    TransitStop? nearest;
+    var closestMeters = 250.0;
+    for (final stop in stops) {
+      final meters = const Distance().as(
+        LengthUnit.Meter,
+        point,
+        stop.location,
+      );
+      if (meters < closestMeters) {
+        closestMeters = meters;
+        nearest = stop;
+      }
+    }
+    return nearest?.name;
+  }
 
-    return CommuteOption(
+  static TripOption _walkingOnly(
+    LatLng from,
+    LatLng to,
+    PassengerFareType passengerType,
+  ) {
+    final meters = const Distance().as(LengthUnit.Meter, from, to);
+    final time = (meters / 75).round();
+    return TripOption(
       id: 'WALK_ONLY',
-      segments: [
-        RouteSegment(
-          mode: TransitMode.walk,
-          fromName: 'Origin',
-          toName: 'Destination',
-          path: [from, to],
-          distanceKm: double.parse(distKm.toStringAsFixed(2)),
-          estimatedTimeMin: timeMin,
-          fare: 0.0,
-        )
-      ],
-      category: 'Walking Distance',
-      totalFare: 0.0,
-      totalTimeMin: timeMin,
+      legs: [_walkLeg(from, to, meters, 'Origin', 'Destination')],
+      category: 'Walking only',
+      fareBreakdown: FareBreakdown(
+        totalFare: 0,
+        regularTotalFare: 0,
+        discountedTotalFare: 0,
+        passengerType: passengerType,
+        jeepneyLegFares: const [],
+      ),
+      totalTimeMin: time,
       transferCount: 0,
     );
   }
 
-  static _PointProjection _getClosestPointOnPathStatic(LatLng target, List<LatLng> path, Distance distanceCalc) {
-    double minDistance = double.infinity;
-    LatLng closestPoint = path.first;
-    int closestSegmentIndex = 0;
+  static _Ride? _createRide(
+    int routeIndex,
+    _Projection start,
+    _Projection end,
+    List<LatLng> coordinates,
+  ) {
+    if (end.position <= start.position) return null;
+    final path = RouteGeometry.slice(coordinates, start.position, end.position);
+    final distanceMeters = RouteGeometry.measure(path);
+    if (distanceMeters <= 0) return null;
+    return _Ride(
+      routeIndex: routeIndex,
+      start: start,
+      end: end,
+      path: path,
+      distanceMeters: distanceMeters,
+    );
+  }
 
-    for (int i = 0; i < path.length - 1; i++) {
-      LatLng p1 = path[i];
-      LatLng p2 = path[i + 1];
-
-      LatLng proj = _projectPointOnSegmentStatic(target, p1, p2);
-      double dist = distanceCalc.as(LengthUnit.Meter, target, proj);
-
-      if (dist < minDistance) {
-        minDistance = dist;
-        closestPoint = proj;
-        closestSegmentIndex = i;
+  static List<_Projection> _projectAll(
+    LatLng target,
+    List<LatLng> path,
+    double maxDistanceMeters,
+  ) {
+    final projections = <_Projection>[];
+    for (var i = 0; i < path.length - 1; i++) {
+      final projected = _projectOnSegment(target, path[i], path[i + 1]);
+      final distance = const Distance().as(
+        LengthUnit.Meter,
+        target,
+        projected.point,
+      );
+      if (distance <= maxDistanceMeters) {
+        projections.add(
+          _Projection(projected.point, distance, i + projected.fraction),
+        );
       }
     }
 
-    return _PointProjection(
-      projectedPoint: closestPoint,
-      distanceMeters: minDistance,
-      segmentIndex: closestSegmentIndex,
-    );
+    projections.sort((a, b) => a.distanceMeters.compareTo(b.distanceMeters));
+    final unique = <_Projection>[];
+    for (final projection in projections) {
+      final isDuplicate = unique.any(
+        (existing) =>
+            (existing.position - projection.position).abs() < 0.5 &&
+            const Distance().as(
+                  LengthUnit.Meter,
+                  existing.point,
+                  projection.point,
+                ) <
+                8,
+      );
+      if (!isDuplicate) unique.add(projection);
+    }
+    return unique;
   }
 
-  static LatLng _projectPointOnSegmentStatic(LatLng p, LatLng a, LatLng b) {
-    double x = p.longitude;
-    double y = p.latitude;
-    double x1 = a.longitude;
-    double y1 = a.latitude;
-    double x2 = b.longitude;
-    double y2 = b.latitude;
+  static List<_TransferEdge> _buildTransferEdges(
+    List<JeepneyFeature> features,
+  ) {
+    const latitudeCellSize = 0.0023;
+    const longitudeCellSize = 0.0025;
+    int latitudeCell(double latitude) => (latitude / latitudeCellSize).floor();
+    int longitudeCell(double longitude) =>
+        (longitude / longitudeCellSize).floor();
+    int cellKey(int latitude, int longitude) => latitude * 100000 + longitude;
 
-    double dx = x2 - x1;
-    double dy = y2 - y1;
+    final segmentGrid = <int, List<_IndexedSegment>>{};
+    var segmentId = 0;
+    for (var routeIndex = 0; routeIndex < features.length; routeIndex++) {
+      final path = features[routeIndex].coordinates;
+      for (var i = 0; i < path.length - 1; i++) {
+        final segment = _IndexedSegment(
+          id: segmentId++,
+          routeIndex: routeIndex,
+          segmentIndex: i,
+          start: path[i],
+          end: path[i + 1],
+        );
+        final minLat = latitudeCell(
+          segment.start.latitude < segment.end.latitude
+              ? segment.start.latitude
+              : segment.end.latitude,
+        );
+        final maxLat = latitudeCell(
+          segment.start.latitude > segment.end.latitude
+              ? segment.start.latitude
+              : segment.end.latitude,
+        );
+        final minLng = longitudeCell(
+          segment.start.longitude < segment.end.longitude
+              ? segment.start.longitude
+              : segment.end.longitude,
+        );
+        final maxLng = longitudeCell(
+          segment.start.longitude > segment.end.longitude
+              ? segment.start.longitude
+              : segment.end.longitude,
+        );
+        for (var lat = minLat; lat <= maxLat; lat++) {
+          for (var lng = minLng; lng <= maxLng; lng++) {
+            segmentGrid.putIfAbsent(cellKey(lat, lng), () => []).add(segment);
+          }
+        }
+      }
+    }
 
-    if (dx == 0 && dy == 0) return a;
+    final edgesByBucket = <String, _TransferEdge>{};
+    for (var fromRoute = 0; fromRoute < features.length; fromRoute++) {
+      final fromPath = features[fromRoute].coordinates;
+      for (var vertex = 0; vertex < fromPath.length; vertex++) {
+        final point = fromPath[vertex];
+        final centerLat = latitudeCell(point.latitude);
+        final centerLng = longitudeCell(point.longitude);
+        final visitedSegments = <int>{};
+        final nearestByRoute = <int, _TransferEdge>{};
+        for (var latOffset = -2; latOffset <= 2; latOffset++) {
+          for (var lngOffset = -2; lngOffset <= 2; lngOffset++) {
+            final nearby =
+                segmentGrid[cellKey(
+                  centerLat + latOffset,
+                  centerLng + lngOffset,
+                )];
+            if (nearby == null) continue;
+            for (final segment in nearby) {
+              if (segment.routeIndex == fromRoute ||
+                  features[segment.routeIndex].routeId ==
+                      features[fromRoute].routeId ||
+                  !visitedSegments.add(segment.id)) {
+                continue;
+              }
+              final projection = _projectOnSegment(
+                point,
+                segment.start,
+                segment.end,
+              );
+              final distance = const Distance().as(
+                LengthUnit.Meter,
+                point,
+                projection.point,
+              );
+              if (distance > 250) continue;
+              final edge = _TransferEdge(
+                fromRoute: fromRoute,
+                toRoute: segment.routeIndex,
+                fromPosition: vertex.toDouble(),
+                toPosition: segment.segmentIndex + projection.fraction,
+                fromPoint: point,
+                toPoint: projection.point,
+                distanceMeters: distance,
+              );
+              final existing = nearestByRoute[segment.routeIndex];
+              if (existing == null || distance < existing.distanceMeters) {
+                nearestByRoute[segment.routeIndex] = edge;
+              }
+            }
+          }
+        }
+        for (final edge in nearestByRoute.values) {
+          final key =
+              '${edge.fromRoute}:${edge.toRoute}:${(edge.fromPosition / 3).floor()}:${(edge.toPosition / 3).floor()}';
+          final existing = edgesByBucket[key];
+          if (existing == null ||
+              edge.distanceMeters < existing.distanceMeters) {
+            edgesByBucket[key] = edge;
+          }
+        }
+      }
+    }
 
-    double t = ((x - x1) * dx + (y - y1) * dy) / (dx * dx + dy * dy);
-    t = t.clamp(0.0, 1.0);
+    final byRoutePair = <String, List<_TransferEdge>>{};
+    for (final edge in edgesByBucket.values) {
+      byRoutePair
+          .putIfAbsent('${edge.fromRoute}:${edge.toRoute}', () => [])
+          .add(edge);
+    }
 
-    return LatLng(y1 + t * dy, x1 + t * dx);
+    final edges = <_TransferEdge>[];
+    for (final candidates in byRoutePair.values) {
+      candidates.sort((a, b) => a.fromPosition.compareTo(b.fromPosition));
+      const maxTransferNodesPerRoutePair = 16;
+      if (candidates.length <= maxTransferNodesPerRoutePair) {
+        edges.addAll(candidates);
+      } else {
+        for (var i = 0; i < maxTransferNodesPerRoutePair; i++) {
+          final index =
+              (i * (candidates.length - 1) / (maxTransferNodesPerRoutePair - 1))
+                  .round();
+          edges.add(candidates[index]);
+        }
+      }
+    }
+    return edges;
   }
-}
 
-class _PointProjection {
-  final LatLng projectedPoint;
-  final double distanceMeters;
-  final int segmentIndex;
-
-  _PointProjection({
-    required this.projectedPoint,
-    required this.distanceMeters,
-    required this.segmentIndex,
-  });
-}
-
-class _MatchedJeepRoute {
-  final JeepneyFeature feature;
-  final String displayPlacard;
-  final String boundDirection;
-  final LatLng walkToPoint;
-  final LatLng walkFromPoint;
-  final double walkToDistanceMeters;
-  final double walkFromDistanceMeters;
-  final double rideDistanceMeters;
-  final List<LatLng> ridePath;
-  final double totalScore;
-
-  _MatchedJeepRoute({
-    required this.feature,
-    required this.displayPlacard,
-    required this.boundDirection,
-    required this.walkToPoint,
-    required this.walkFromPoint,
-    required this.walkToDistanceMeters,
-    required this.walkFromDistanceMeters,
-    required this.rideDistanceMeters,
-    required this.ridePath,
-    required this.totalScore,
-  });
+  static ({LatLng point, double fraction}) _projectOnSegment(
+    LatLng target,
+    LatLng start,
+    LatLng end,
+  ) {
+    final projection = RouteGeometry.closestPointOnSegment(target, start, end);
+    return (point: projection.point, fraction: projection.segmentFraction);
+  }
 }

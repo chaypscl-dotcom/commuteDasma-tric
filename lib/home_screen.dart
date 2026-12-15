@@ -1,12 +1,15 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 import 'package:geolocator/geolocator.dart';
+
 import 'models/transit_models.dart';
+import 'models/trip_models.dart';
 import 'services/routing_service.dart';
 import 'widgets/route_result_card.dart';
 
@@ -37,8 +40,8 @@ class _HomeScreenState extends State<HomeScreen> {
   List<dynamic> _searchResults = [];
   Timer? _debounce;
   final RoutingService _routingService = RoutingService();
-  List<CommuteOption> _commuteOptions = [];
-  CommuteOption? _selectedOption;
+  final List<TripOption> _commuteOptions = [];
+  TripOption? _selectedOption;
   bool _showResults = false;
   bool _isLoading = false;
 
@@ -93,8 +96,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
     if (_debounce?.isActive ?? false) _debounce!.cancel();
     _debounce = Timer(const Duration(milliseconds: 500), () {
-      final query =
-          _isSelectingFrom ? _fromController.text : _toController.text;
+      final query = _isSelectingFrom
+          ? _fromController.text
+          : _toController.text;
       if (query.length > 2) {
         _searchPlaces(query);
       } else {
@@ -108,7 +112,8 @@ class _HomeScreenState extends State<HomeScreen> {
     try {
       final response = await http.get(
         Uri.parse(
-            'https://nominatim.openstreetmap.org/search?q=$query,Dasmariñas&format=json&addressdetails=1&limit=5'),
+          'https://nominatim.openstreetmap.org/search?q=$query,Dasmariñas&format=json&addressdetails=1&limit=5',
+        ),
         headers: {'User-Agent': 'CommuteDasmaApp/1.0'},
       );
       if (response.statusCode == 200) {
@@ -126,7 +131,8 @@ class _HomeScreenState extends State<HomeScreen> {
     try {
       final response = await http.get(
         Uri.parse(
-            'https://nominatim.openstreetmap.org/reverse?format=json&lat=${latLng.latitude}&lon=${latLng.longitude}'),
+          'https://nominatim.openstreetmap.org/reverse?format=json&lat=${latLng.latitude}&lon=${latLng.longitude}',
+        ),
         headers: {'User-Agent': 'CommuteDasmaApp/1.0'},
       );
       if (response.statusCode == 200) {
@@ -214,7 +220,9 @@ class _HomeScreenState extends State<HomeScreen> {
     if (permission == LocationPermission.deniedForever) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Location permissions are permanently denied')),
+        const SnackBar(
+          content: Text('Location permissions are permanently denied'),
+        ),
       );
       return;
     }
@@ -223,14 +231,14 @@ class _HomeScreenState extends State<HomeScreen> {
     try {
       Position position = await Geolocator.getCurrentPosition();
       final point = LatLng(position.latitude, position.longitude);
-      
+
       setState(() {
         _fromLatLng = point;
         _fromController.text = 'My Current Location';
         _isLoading = false;
         _showResults = false;
       });
-      
+
       _mapController.move(point, 15.0);
     } catch (e) {
       setState(() => _isLoading = false);
@@ -240,7 +248,9 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _findCommute() async {
     if (_fromLatLng == null || _toLatLng == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please select both From and To locations')),
+        const SnackBar(
+          content: Text('Please select both From and To locations'),
+        ),
       );
       return;
     }
@@ -250,8 +260,12 @@ class _HomeScreenState extends State<HomeScreen> {
         builder: (context) => RouteLoadingScreen(
           fromPoint: _fromLatLng!,
           toPoint: _toLatLng!,
-          fromName: _fromController.text.isEmpty ? 'From Location' : _fromController.text,
-          toName: _toController.text.isEmpty ? 'Destination' : _toController.text,
+          fromName: _fromController.text.isEmpty
+              ? 'From Location'
+              : _fromController.text,
+          toName: _toController.text.isEmpty
+              ? 'Destination'
+              : _toController.text,
         ),
       ),
     );
@@ -262,7 +276,9 @@ class _HomeScreenState extends State<HomeScreen> {
       MaterialPageRoute(
         builder: (context) => SelectOnMapScreen(
           isSelectingFrom: isFrom,
-          initialCenter: isFrom ? (_fromLatLng ?? const LatLng(14.3294, 120.9368)) : (_toLatLng ?? const LatLng(14.3294, 120.9368)),
+          initialCenter: isFrom
+              ? (_fromLatLng ?? const LatLng(14.3294, 120.9368))
+              : (_toLatLng ?? const LatLng(14.3294, 120.9368)),
         ),
       ),
     );
@@ -305,11 +321,14 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
               if (_selectedOption != null)
                 PolylineLayer(
-                  polylines: _selectedOption!.segments.map((segment) {
+                  polylines: _selectedOption!.legs.map((segment) {
                     return Polyline(
                       points: segment.path,
                       color: _getModeColor(segment.mode),
                       strokeWidth: 5,
+                      pattern: segment.mode == TransitMode.walk
+                          ? StrokePattern.dashed(segments: const [10, 8])
+                          : const StrokePattern.solid(),
                     );
                   }).toList(),
                 ),
@@ -320,16 +339,22 @@ class _HomeScreenState extends State<HomeScreen> {
                       point: _fromLatLng!,
                       width: 40,
                       height: 40,
-                      child: const Icon(Icons.location_on,
-                          color: Colors.green, size: 40),
+                      child: const Icon(
+                        Icons.location_on,
+                        color: Colors.green,
+                        size: 40,
+                      ),
                     ),
                   if (_toLatLng != null)
                     Marker(
                       point: _toLatLng!,
                       width: 40,
                       height: 40,
-                      child: const Icon(Icons.location_on,
-                          color: Colors.red, size: 40),
+                      child: const Icon(
+                        Icons.location_on,
+                        color: Colors.red,
+                        size: 40,
+                      ),
                     ),
                   // Current Location
                   Marker(
@@ -341,7 +366,9 @@ class _HomeScreenState extends State<HomeScreen> {
                       children: [
                         Container(
                           padding: const EdgeInsets.symmetric(
-                              horizontal: 10, vertical: 5),
+                            horizontal: 10,
+                            vertical: 5,
+                          ),
                           decoration: BoxDecoration(
                             color: Colors.white,
                             borderRadius: BorderRadius.circular(8),
@@ -384,7 +411,10 @@ class _HomeScreenState extends State<HomeScreen> {
                               decoration: BoxDecoration(
                                 color: Colors.blue,
                                 shape: BoxShape.circle,
-                                border: Border.all(color: Colors.white, width: 2.5),
+                                border: Border.all(
+                                  color: Colors.white,
+                                  width: 2.5,
+                                ),
                               ),
                             ),
                           ],
@@ -407,8 +437,10 @@ class _HomeScreenState extends State<HomeScreen> {
               child: SafeArea(
                 bottom: false,
                 child: Padding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 16.0, vertical: 12.0),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16.0,
+                    vertical: 12.0,
+                  ),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
@@ -422,16 +454,21 @@ class _HomeScreenState extends State<HomeScreen> {
                           ),
                           children: [
                             const TextSpan(
-                                text: 'Commute',
-                                style: TextStyle(color: Colors.black87)),
+                              text: 'Commute',
+                              style: TextStyle(color: Colors.black87),
+                            ),
                             TextSpan(
-                                text: 'Dasma',
-                                style: TextStyle(color: Colors.green.shade600)),
+                              text: 'Dasma',
+                              style: TextStyle(color: Colors.green.shade600),
+                            ),
                           ],
                         ),
                       ),
-                      const Icon(Icons.notifications_none_outlined,
-                          color: Colors.black87, size: 28),
+                      const Icon(
+                        Icons.notifications_none_outlined,
+                        color: Colors.black87,
+                        size: 28,
+                      ),
                     ],
                   ),
                 ),
@@ -504,8 +541,10 @@ class _HomeScreenState extends State<HomeScreen> {
                               shape: BoxShape.circle,
                               border: Border.all(color: Colors.grey.shade200),
                             ),
-                            child: const Icon(Icons.swap_vert,
-                                color: Colors.black87),
+                            child: const Icon(
+                              Icons.swap_vert,
+                              color: Colors.black87,
+                            ),
                           ),
                         ),
                       ),
@@ -531,12 +570,15 @@ class _HomeScreenState extends State<HomeScreen> {
                       shrinkWrap: true,
                       padding: EdgeInsets.zero,
                       itemCount: _searchResults.length,
-                      separatorBuilder: (context, index) => const Divider(height: 1),
+                      separatorBuilder: (context, index) =>
+                          const Divider(height: 1),
                       itemBuilder: (context, index) {
                         final result = _searchResults[index];
                         return ListTile(
-                          leading:
-                              const Icon(Icons.location_on, color: Colors.grey),
+                          leading: const Icon(
+                            Icons.location_on,
+                            color: Colors.grey,
+                          ),
                           title: Text(
                             result['display_name'].split(',').first,
                             style: const TextStyle(fontWeight: FontWeight.bold),
@@ -574,7 +616,8 @@ class _HomeScreenState extends State<HomeScreen> {
                   foregroundColor: Colors.white,
                   padding: const EdgeInsets.symmetric(vertical: 18),
                   shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14)),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
                   elevation: 4,
                 ),
                 child: const Row(
@@ -584,7 +627,10 @@ class _HomeScreenState extends State<HomeScreen> {
                     SizedBox(width: 10),
                     Text(
                       'Find Commute',
-                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                   ],
                 ),
@@ -601,7 +647,9 @@ class _HomeScreenState extends State<HomeScreen> {
                 return Container(
                   decoration: const BoxDecoration(
                     color: Colors.white,
-                    borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+                    borderRadius: BorderRadius.vertical(
+                      top: Radius.circular(24),
+                    ),
                     boxShadow: [
                       BoxShadow(
                         color: Colors.black26,
@@ -646,7 +694,8 @@ class _HomeScreenState extends State<HomeScreen> {
                               ],
                             ),
                             IconButton(
-                              onPressed: () => setState(() => _showResults = false),
+                              onPressed: () =>
+                                  setState(() => _showResults = false),
                               icon: const Icon(Icons.close),
                               style: IconButton.styleFrom(
                                 backgroundColor: Colors.grey[100],
@@ -656,28 +705,34 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                       ),
                       const SizedBox(height: 10),
-                      ..._commuteOptions.map((option) => RouteResultCard(
-                            option: option,
-                            isSelected: _selectedOption?.id == option.id,
-                            onSelect: () {
-                              setState(() {
-                                _selectedOption = option;
-                                if (option.segments.isNotEmpty) {
-                                  final allPoints = option.segments
-                                      .expand((s) => s.path)
-                                      .toList();
-                                  if (allPoints.isNotEmpty) {
-                                    _mapController.move(allPoints.first, 14.5);
-                                  }
+                      ..._commuteOptions.map(
+                        (option) => RouteResultCard(
+                          option: option,
+                          isSelected: _selectedOption?.id == option.id,
+                          onSelect: () {
+                            setState(() {
+                              _selectedOption = option;
+                              if (option.legs.isNotEmpty) {
+                                final allPoints = option.legs
+                                    .expand((s) => s.path)
+                                    .toList();
+                                if (allPoints.isNotEmpty) {
+                                  _mapController.move(allPoints.first, 14.5);
                                 }
-                              });
-                            },
-                          )),
+                              }
+                            });
+                          },
+                        ),
+                      ),
                       Padding(
                         padding: const EdgeInsets.all(16.0),
                         child: Row(
                           children: [
-                            Icon(Icons.info_outline, size: 16, color: Colors.grey[600]),
+                            Icon(
+                              Icons.info_outline,
+                              size: 16,
+                              color: Colors.grey[600],
+                            ),
                             const SizedBox(width: 8),
                             Expanded(
                               child: Text(
@@ -715,21 +770,25 @@ class _HomeScreenState extends State<HomeScreen> {
         },
         items: const [
           BottomNavigationBarItem(
-              icon: Icon(Icons.map_outlined),
-              activeIcon: Icon(Icons.map),
-              label: 'Map'),
+            icon: Icon(Icons.map_outlined),
+            activeIcon: Icon(Icons.map),
+            label: 'Map',
+          ),
           BottomNavigationBarItem(
-              icon: Icon(Icons.location_on_outlined),
-              activeIcon: Icon(Icons.location_on),
-              label: 'Places'),
+            icon: Icon(Icons.location_on_outlined),
+            activeIcon: Icon(Icons.location_on),
+            label: 'Places',
+          ),
           BottomNavigationBarItem(
-              icon: Icon(Icons.bookmark_outline),
-              activeIcon: Icon(Icons.bookmark),
-              label: 'Saved'),
+            icon: Icon(Icons.bookmark_outline),
+            activeIcon: Icon(Icons.bookmark),
+            label: 'Saved',
+          ),
           BottomNavigationBarItem(
-              icon: Icon(Icons.person_outline),
-              activeIcon: Icon(Icons.person),
-              label: 'Profile'),
+            icon: Icon(Icons.person_outline),
+            activeIcon: Icon(Icons.person),
+            label: 'Profile',
+          ),
         ],
       ),
     );
@@ -737,11 +796,16 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Color _getModeColor(TransitMode mode) {
     switch (mode) {
-      case TransitMode.walk: return Colors.grey;
-      case TransitMode.jeepney: return Colors.blue;
-      case TransitMode.tricycle: return Colors.orange;
-      case TransitMode.bus: return Colors.deepPurple;
-      case TransitMode.uvExpress: return Colors.teal;
+      case TransitMode.walk:
+        return Colors.grey;
+      case TransitMode.jeepney:
+        return Colors.blue;
+      case TransitMode.tricycle:
+        return Colors.orange;
+      case TransitMode.bus:
+        return Colors.deepPurple;
+      case TransitMode.uvExpress:
+        return Colors.teal;
     }
   }
 
@@ -763,11 +827,7 @@ class _HomeScreenState extends State<HomeScreen> {
           children: [
             Icon(icon, color: isActive ? iconColor : Colors.grey, size: 18),
             if (!isLast)
-              Container(
-                width: 2,
-                height: 25,
-                color: Colors.grey.shade300,
-              ),
+              Container(width: 2, height: 25, color: Colors.grey.shade300),
           ],
         ),
         const SizedBox(width: 16),
@@ -778,9 +838,10 @@ class _HomeScreenState extends State<HomeScreen> {
               Text(
                 label,
                 style: TextStyle(
-                    fontSize: 11,
-                    color: isActive ? Colors.black87 : Colors.grey,
-                    fontWeight: FontWeight.bold),
+                  fontSize: 11,
+                  color: isActive ? Colors.black87 : Colors.grey,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
               TextField(
                 controller: controller,
@@ -793,9 +854,10 @@ class _HomeScreenState extends State<HomeScreen> {
                 decoration: InputDecoration(
                   hintText: hint,
                   hintStyle: const TextStyle(
-                      fontSize: 14,
-                      color: Colors.grey,
-                      fontWeight: FontWeight.normal),
+                    fontSize: 14,
+                    color: Colors.grey,
+                    fontWeight: FontWeight.normal,
+                  ),
                   isDense: true,
                   contentPadding: const EdgeInsets.symmetric(vertical: 4),
                   border: InputBorder.none,
@@ -806,7 +868,11 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
         GestureDetector(
           onTap: onActionTap,
-          child: Icon(actionIcon, color: isActive ? Colors.black87 : Colors.grey, size: 20),
+          child: Icon(
+            actionIcon,
+            color: isActive ? Colors.black87 : Colors.grey,
+            size: 20,
+          ),
         ),
       ],
     );

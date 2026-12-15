@@ -1,7 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
+
 import '../models/transit_models.dart';
+import '../models/trip_models.dart';
+import '../services/jeepney_fare_calculator.dart';
+import '../services/route_geometry.dart';
 import '../widgets/route_result_card.dart';
 import 'navigation_screen.dart';
 
@@ -10,7 +14,7 @@ class RouteComparisonScreen extends StatefulWidget {
   final LatLng toPoint;
   final String fromName;
   final String toName;
-  final List<CommuteOption> options;
+  final List<TripOption> options;
 
   const RouteComparisonScreen({
     super.key,
@@ -27,18 +31,56 @@ class RouteComparisonScreen extends StatefulWidget {
 
 class _RouteComparisonScreenState extends State<RouteComparisonScreen> {
   late MapController _mapController;
-  late CommuteOption _selectedOption;
+  late TripOption _selectedOption;
   String _activeFilter = 'Fastest';
+  PassengerFareType _passengerType = PassengerFareType.regular;
 
   @override
   void initState() {
     super.initState();
     _mapController = MapController();
-    _selectedOption = widget.options.isNotEmpty ? widget.options.first : widget.options.first;
+    _selectedOption = widget.options.first;
+  }
+
+  TripOption _withPassengerType(TripOption option) {
+    final fares = option.legs
+        .where((leg) => leg.mode == TransitMode.jeepney)
+        .map(
+          (leg) => JeepneyFareCalculator.calculateFare(
+            leg.distanceKm,
+            passengerType: _passengerType,
+            isModern: leg.isModern,
+          ),
+        )
+        .toList();
+    final totalFare = fares.fold<int>(0, (sum, fare) => sum + fare);
+    return option.copyWith(
+      legs: option.legs
+          .map(
+            (leg) => leg.mode == TransitMode.jeepney
+                ? leg.copyWith(
+                    fare: JeepneyFareCalculator.calculateFare(
+                      leg.distanceKm,
+                      passengerType: _passengerType,
+                      isModern: leg.isModern,
+                    ),
+                  )
+                : leg,
+          )
+          .toList(),
+      fareBreakdown: FareBreakdown(
+        totalFare: totalFare,
+        regularTotalFare: option.fareBreakdown.regularTotalFare,
+        discountedTotalFare: option.fareBreakdown.discountedTotalFare,
+        passengerType: _passengerType,
+        jeepneyLegFares: fares,
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    final selectedOption = _withPassengerType(_selectedOption);
     return Scaffold(
       backgroundColor: Colors.white,
       appBar: AppBar(
@@ -50,7 +92,11 @@ class _RouteComparisonScreenState extends State<RouteComparisonScreen> {
         ),
         title: const Text(
           'Choose your route',
-          style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold, fontSize: 18),
+          style: TextStyle(
+            color: Colors.black,
+            fontWeight: FontWeight.bold,
+            fontSize: 18,
+          ),
         ),
         actions: [
           IconButton(
@@ -78,7 +124,11 @@ class _RouteComparisonScreenState extends State<RouteComparisonScreen> {
                 ),
                 child: Row(
                   children: [
-                    const Icon(Icons.near_me_rounded, color: Color(0xFF006C3B), size: 22),
+                    const Icon(
+                      Icons.near_me_rounded,
+                      color: Color(0xFF006C3B),
+                      size: 22,
+                    ),
                     const SizedBox(width: 12),
                     Expanded(
                       child: Column(
@@ -86,12 +136,18 @@ class _RouteComparisonScreenState extends State<RouteComparisonScreen> {
                         children: [
                           Text(
                             widget.fromName,
-                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                            style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 14,
+                            ),
                             overflow: TextOverflow.ellipsis,
                           ),
                           Text(
                             widget.toName,
-                            style: const TextStyle(color: Colors.grey, fontSize: 13),
+                            style: const TextStyle(
+                              color: Colors.grey,
+                              fontSize: 13,
+                            ),
                             overflow: TextOverflow.ellipsis,
                           ),
                         ],
@@ -99,6 +155,39 @@ class _RouteComparisonScreenState extends State<RouteComparisonScreen> {
                     ),
                     const Icon(Icons.arrow_forward_rounded, color: Colors.grey),
                   ],
+                ),
+              ),
+
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: PassengerFareType.values.map((type) {
+                      final label = switch (type) {
+                        PassengerFareType.regular => 'Regular',
+                        PassengerFareType.student => 'Student',
+                        PassengerFareType.senior => 'Senior',
+                        PassengerFareType.pwd => 'PWD',
+                      };
+                      return Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ChoiceChip(
+                          label: Text(label),
+                          selected: _passengerType == type,
+                          onSelected: (selected) {
+                            if (!selected) return;
+                            setState(() {
+                              _passengerType = type;
+                              _selectedOption = _withPassengerType(
+                                _selectedOption,
+                              );
+                            });
+                          },
+                        ),
+                      );
+                    }).toList(),
+                  ),
                 ),
               ),
 
@@ -113,31 +202,61 @@ class _RouteComparisonScreenState extends State<RouteComparisonScreen> {
                   ),
                   children: [
                     TileLayer(
-                      urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                      urlTemplate:
+                          'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
                       userAgentPackageName: 'com.commutedasma.app.v1',
                     ),
                     PolylineLayer(
-                      polylines: _selectedOption.segments.map((s) {
+                      polylines: selectedOption.legs.map((s) {
                         return Polyline(
-                          points: s.path,
-                          color: s.mode == TransitMode.walk ? Colors.grey : const Color(0xFF006C3B),
+                          points: RouteGeometry.densify(s.path),
+                          color: s.mode == TransitMode.walk
+                              ? Colors.grey
+                              : const Color(0xFF006C3B),
                           strokeWidth: 4.5,
+                          pattern: s.mode == TransitMode.walk
+                              ? StrokePattern.dashed(segments: const [10, 8])
+                              : const StrokePattern.solid(),
                         );
                       }).toList(),
                     ),
                     MarkerLayer(
                       markers: [
+                        for (final leg in selectedOption.legs)
+                          if (leg.mode == TransitMode.jeepney &&
+                              leg.paraPoint != null)
+                            Marker(
+                              point: leg.paraPoint!,
+                              width: 42,
+                              height: 42,
+                              child: const Tooltip(
+                                message: 'Para / alight here',
+                                child: Icon(
+                                  Icons.flag_circle,
+                                  color: Colors.deepOrange,
+                                  size: 34,
+                                ),
+                              ),
+                            ),
                         Marker(
                           point: widget.fromPoint,
                           width: 30,
                           height: 30,
-                          child: const Icon(Icons.location_on, color: Color(0xFF006C3B), size: 30),
+                          child: const Icon(
+                            Icons.location_on,
+                            color: Color(0xFF006C3B),
+                            size: 30,
+                          ),
                         ),
                         Marker(
                           point: widget.toPoint,
                           width: 30,
                           height: 30,
-                          child: const Icon(Icons.location_on, color: Colors.red, size: 30),
+                          child: const Icon(
+                            Icons.location_on,
+                            color: Colors.red,
+                            size: 30,
+                          ),
                         ),
                       ],
                     ),
@@ -147,9 +266,14 @@ class _RouteComparisonScreenState extends State<RouteComparisonScreen> {
 
               // Filter Chips (Fastest, Cheapest, Alternatives)
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 12,
+                ),
                 child: Row(
-                  children: ['Fastest', 'Cheapest', 'Alternatives'].map((filter) {
+                  children: ['Fastest', 'Cheapest', 'Alternatives'].map((
+                    filter,
+                  ) {
                     final bool isActive = _activeFilter == filter;
                     return Padding(
                       padding: const EdgeInsets.only(right: 8.0),
@@ -158,8 +282,12 @@ class _RouteComparisonScreenState extends State<RouteComparisonScreen> {
                         selected: isActive,
                         selectedColor: const Color(0xFFE8F5E9),
                         labelStyle: TextStyle(
-                          color: isActive ? const Color(0xFF006C3B) : Colors.black87,
-                          fontWeight: isActive ? FontWeight.bold : FontWeight.normal,
+                          color: isActive
+                              ? const Color(0xFF006C3B)
+                              : Colors.black87,
+                          fontWeight: isActive
+                              ? FontWeight.bold
+                              : FontWeight.normal,
                         ),
                         onSelected: (selected) {
                           if (selected) setState(() => _activeFilter = filter);
@@ -174,11 +302,21 @@ class _RouteComparisonScreenState extends State<RouteComparisonScreen> {
               Expanded(
                 child: ListView.builder(
                   padding: const EdgeInsets.only(bottom: 90),
-                  itemCount: widget.options.length,
+                  itemCount: widget.options.length + 1,
                   itemBuilder: (context, index) {
+                    if (index == widget.options.length) {
+                      return const Padding(
+                        padding: EdgeInsets.fromLTRB(20, 8, 20, 100),
+                        child: Text(
+                          'Fares are rounded to whole pesos for practical cash estimation and may vary slightly in actual transit.',
+                          style: TextStyle(color: Colors.grey, fontSize: 12),
+                        ),
+                      );
+                    }
                     final opt = widget.options[index];
+                    final displayOption = _withPassengerType(opt);
                     return RouteResultCard(
-                      option: opt,
+                      option: displayOption,
                       isSelected: _selectedOption.id == opt.id,
                       onSelect: () {
                         setState(() {
@@ -202,9 +340,11 @@ class _RouteComparisonScreenState extends State<RouteComparisonScreen> {
                 Navigator.of(context).push(
                   MaterialPageRoute(
                     builder: (context) => NavigationScreen(
-                      option: _selectedOption,
+                      option: selectedOption,
                       fromName: widget.fromName,
                       toName: widget.toName,
+                      fromPoint: widget.fromPoint,
+                      toPoint: widget.toPoint,
                     ),
                   ),
                 );
@@ -213,7 +353,9 @@ class _RouteComparisonScreenState extends State<RouteComparisonScreen> {
                 backgroundColor: const Color(0xFF006C3B),
                 foregroundColor: Colors.white,
                 minimumSize: const Size(double.infinity, 54),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                ),
                 elevation: 4,
               ),
               child: const Row(
